@@ -6,10 +6,12 @@ use Illuminate\Support\Facades\Cache;
 
 class SystemResources
 {
+    private ?SystemResourcesInterface $driver = null;
+
     /**
      * Contains all the eligible drivers and their implementations.
      *
-     * @var array
+     * @var array<string, class-string<SystemResourcesInterface>>
      */
     private $eligible_drivers = [
         'mac' => MacSystemResources::class,
@@ -104,8 +106,8 @@ class SystemResources
      */
     public function diskResource()
     {
-        $total = disk_total_space('/');
-        $usage = ($total - disk_free_space('/')) / $total * 100;
+        $total = (float) disk_total_space('/');
+        $usage = $total > 0 ? round(($total - (float) disk_free_space('/')) / $total * 100, 2) : 0.0;
 
         $this->cacheResources('disk', $usage);
 
@@ -157,38 +159,30 @@ class SystemResources
     /**
      * Cache the resource results so on refresh we don't have to wait for data to come in.
      */
-    private function cacheResources(string $resource, int $usage): void
+    private function cacheResources(string $resource, int | float $usage): void
     {
         $path = "{$resource}_resources";
-        $cached_resources = Cache::get($path) ?: collect();
 
-        if ($cached_resources->count() === 12) {
-            $cached_resources->shift();
-        }
+        // Plain arrays only: Laravel 13 apps refuse to unserialize objects from the cache by default
+        // (cache.serializable_classes = false), and older versions of this package stored a Collection.
+        $cached = Cache::get($path);
+        $history = is_array($cached) ? array_values($cached) : [];
+        $history[] = $usage;
 
-        $cached_resources->push($usage);
-
-        Cache::forever($path, $cached_resources);
+        Cache::forever($path, array_slice($history, -12));
     }
 
     /**
      * Return the driver instance of the server.
-     *
-     * @return mixed
      */
-    private function getDriver()
+    private function getDriver(): SystemResourcesInterface
     {
-        $agent = PHP_OS;
-        $driver = 'linux';
+        $driver = match (PHP_OS_FAMILY) {
+            'Windows' => 'windows',
+            'Darwin' => 'mac',
+            default => 'linux',
+        };
 
-        if (str_contains(strtolower($agent), 'win')) {
-            $driver = 'windows';
-        }
-
-        if ($agent === 'Darwin') {
-            $driver = 'mac';
-        }
-
-        return new $this->eligible_drivers[$driver]();
+        return $this->driver ??= new $this->eligible_drivers[$driver]();
     }
 }

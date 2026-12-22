@@ -5,30 +5,27 @@ namespace Stepanenko3\LaravelSystemResources\Adapters;
 interface SystemResourcesInterface
 {
     /**
-     * Retrieve the cpu usage.
-     *
-     * @return int
+     * Retrieve the cpu name.
      */
-    public function cpuResources();
+    public function cpuName(): string;
 
     /**
-     * Retrieve the ram usage.
-     *
-     * @return int
+     * Retrieve the cpu usage as a percentage.
      */
-    public function ramResources();
+    public function cpuResources(): float;
 
     /**
-     * Retrieve the total of amount of ram available.
-     *
-     * @return int
+     * Retrieve the used ram in kilobytes.
      */
-    public function ramTotalResources();
+    public function ramResources(): int;
 
     /**
-     * Retrieve the used resources from the total resources as a percentage.
-     *
-     * @return int
+     * Retrieve the total amount of ram in kilobytes.
      */
-    public function ramUsedResourcesPercentage();
+    public function ramTotalResources(): int;
+
+    /**
+     * Retrieve the used ram from the total ram as a percentage.
+     */
+    public function ramUsedResourcesPercentage(): float;
 }
