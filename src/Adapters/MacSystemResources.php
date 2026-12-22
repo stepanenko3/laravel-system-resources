@@ -2,66 +2,47 @@
 
 namespace Stepanenko3\LaravelSystemResources\Adapters;
 
-class MacSystemResources implements SystemResourcesInterface
+class MacSystemResources extends Driver
 {
-    /**
-     * Retrieve the cpu name.
-     *
-     * @return int
-     */
-    public function cpuName()
+    public function cpuName(): string
     {
-        return shell_exec('sysctl -n machdep.cpu.brand_string');
+        return $this->run('sysctl -n machdep.cpu.brand_string');
     }
 
-    /**
-     * Retrieve the cpu usage.
-     *
-     * @return int
-     */
-    public function cpuResources()
+    public function cpuResources(): float
     {
-        $cpu = shell_exec('top -l 1 | grep \'CPU usage:\'');
-
-        return (int) str_replace('CPU usage: ', '', explode('%', $cpu)[0]);
-    }
-
-    /**
-     * Retrieve the ram usage.
-     *
-     * @return int
-     */
-    public function ramResources()
-    {
-        return (int) shell_exec('ps -caxm -orss= | awk \'{ sum += $1 } END { print sum }\''); // KB
-    }
-
-    /**
-     * Retrieve the total of amount of ram available.
-     *
-     * @return int
-     */
-    public function ramTotalResources()
-    {
-        $total_ram = (int) shell_exec('sysctl -n hw.memsize');
-
-        if ($total_ram) {
-            return (int) $total_ram;
+        // "CPU usage: 11.59% user, 13.83% sys, 74.57% idle"
+        if (preg_match('/([\d.]+)%\s*idle/', $this->run('top -l 1 -n 0'), $matches)) {
+            return $this->clampPercentage(100 - (float) $matches[1]);
         }
 
-        $total_ram = shell_exec('hostinfo | grep \'Primary memory available:\'');
-        $total_ram = (int) str_replace(['Primary memory available: ', ' gigabytes'], '', $total_ram);
-
-        return $total_ram * 1024 * 1024;
+        return 0.0;
     }
 
     /**
-     * Retrieve the used resources from the total resources as a percentage.
-     *
-     * @return int
+     * Used memory as Activity Monitor counts it: app (active) + wired + compressed.
      */
-    public function ramUsedResourcesPercentage()
+    public function ramResources(): int
     {
-        return $this->ramResources() / $this->ramTotalResources() * 100;
+        $vmStat = $this->run('vm_stat');
+
+        $pageSize = preg_match('/page size of (\d+) bytes/', $vmStat, $matches)
+            ? (int) $matches[1]
+            : 4096;
+
+        $pages = 0;
+
+        foreach (['Pages active', 'Pages wired down', 'Pages occupied by compressor'] as $key) {
+            if (preg_match('/^' . preg_quote($key, '/') . ':\s+(\d+)/m', $vmStat, $matches)) {
+                $pages += (int) $matches[1];
+            }
+        }
+
+        return intdiv($pages * $pageSize, 1024);
+    }
+
+    public function ramTotalResources(): int
+    {
+        return intdiv((int) $this->run('sysctl -n hw.memsize'), 1024);
     }
 }

@@ -2,81 +2,108 @@
 
 namespace Stepanenko3\LaravelSystemResources\Adapters;
 
-class LinuxSystemResources implements SystemResourcesInterface
+/**
+ * Reads /proc directly, so it works without `free`, `top` or shell_exec()
+ * (for example in Alpine containers).
+ */
+class LinuxSystemResources extends Driver
 {
     /**
-     * Contains all the memory stats from 'free'.
-     *
-     * @var array
+     * Time between the two /proc/stat samples used to measure cpu usage.
      */
-    private $ram_resources;
+    public int $cpuSampleMicroseconds = 200_000;
 
-    /**
-     * Retrieves all memory statistics from 'free' that we need.
-     */
-    public function __construct()
+    public function cpuName(): string
     {
-        $free = shell_exec('free');
-        $free = (string) trim($free);
+        $cpuinfo = $this->readFile('/proc/cpuinfo');
 
-        $free_arr = explode("\n", $free);
+        foreach (['model name', 'Hardware', 'Processor', 'cpu model', 'uarch'] as $key) {
+            if (preg_match('/^' . preg_quote($key, '/') . '\s*:\s*(.+)$/mi', $cpuinfo, $matches)) {
+                return trim($matches[1]);
+            }
+        }
 
-        $mem = explode(' ', $free_arr[1]);
-        $mem = array_filter($mem);
+        $lscpu = $this->run('lscpu');
 
-        $this->ram_resources = array_merge($mem);
+        if (preg_match('/^Model name:\s*(.+)$/m', $lscpu, $matches)) {
+            return trim($matches[1]);
+        }
+
+        return php_uname('m');
+    }
+
+    public function cpuResources(): float
+    {
+        $first = $this->cpuTimes();
+
+        if ($first === null) {
+            return 0.0;
+        }
+
+        usleep($this->cpuSampleMicroseconds);
+
+        $second = $this->cpuTimes();
+
+        if ($second === null) {
+            return 0.0;
+        }
+
+        $total = $second['total'] - $first['total'];
+        $idle = $second['idle'] - $first['idle'];
+
+        return $total > 0
+            ? $this->clampPercentage((1 - $idle / $total) * 100)
+            : 0.0;
+    }
+
+    public function ramResources(): int
+    {
+        $memory = $this->memoryInfo();
+        $total = $memory['MemTotal'] ?? 0;
+        $available = $memory['MemAvailable']
+            ?? ($memory['MemFree'] ?? 0) + ($memory['Buffers'] ?? 0) + ($memory['Cached'] ?? 0);
+
+        return max(0, $total - $available);
+    }
+
+    public function ramTotalResources(): int
+    {
+        return $this->memoryInfo()['MemTotal'] ?? 0;
     }
 
     /**
-     * Retrieve the cpu name.
-     *
-     * @return int
+     * @return array<string, int> values in kB
      */
-    public function cpuName()
+    protected function memoryInfo(): array
     {
-        $row = shell_exec('cat /proc/cpuinfo | grep \'model name\' | uniq');
-        $array = explode(':', $row);
+        preg_match_all('/^(\w+):\s+(\d+)/m', $this->readFile('/proc/meminfo'), $matches, PREG_SET_ORDER);
 
-        return trim($array[1]);
+        $memory = [];
+
+        foreach ($matches as [, $key, $value]) {
+            $memory[$key] = (int) $value;
+        }
+
+        return $memory;
     }
 
     /**
-     * Retrieve the cpu usage.
-     *
-     * @return int
+     * @return null|array{total: int, idle: int}
      */
-    public function cpuResources()
+    protected function cpuTimes(): ?array
     {
-        return (float) shell_exec('echo "`LC_ALL=C top -bn2 | grep "Cpu(s)" | tail -n1 | sed "s/.*, *\([0-9.]*\)%* id.*/\1/" | awk \'{print 100 - $1}\'`"');
-    }
+        if (!preg_match('/^cpu\s+(.+)$/m', $this->readFile('/proc/stat'), $matches)) {
+            return null;
+        }
 
-    /**
-     * Retrieve the ram usage.
-     *
-     * @return int
-     */
-    public function ramResources()
-    {
-        return (int) $this->ram_resources[2];
-    }
+        $times = array_map('intval', preg_split('/\s+/', trim($matches[1])));
 
-    /**
-     * Retrieve the total of amount of ram available.
-     *
-     * @return int
-     */
-    public function ramTotalResources()
-    {
-        return (int) $this->ram_resources[1];
-    }
+        // user nice system idle iowait irq softirq steal (guest time is already in user/nice)
+        $times = array_slice(array_pad($times, 8, 0), 0, 8);
 
-    /**
-     * Retrieve the used resources from the total resources as a percentage.
-     *
-     * @return int
-     */
-    public function ramUsedResourcesPercentage()
-    {
-        return $this->ramResources() / $this->ramTotalResources() * 100;
+        return [
+            'total' => array_sum($times),
+            'idle' => $times[3] + $times[4],
+        ];
     }
 }

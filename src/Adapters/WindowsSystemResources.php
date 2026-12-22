@@ -2,53 +2,64 @@
 
 namespace Stepanenko3\LaravelSystemResources\Adapters;
 
-class WindowsSystemResources implements SystemResourcesInterface
+/**
+ * Uses `wmic` and falls back to PowerShell's Get-CimInstance, because wmic is
+ * no longer installed by default on recent Windows versions.
+ */
+class WindowsSystemResources extends Driver
 {
-    /**
-     * Retrieve the cpu usage.
-     *
-     * @return int
-     */
-    public function cpuResources()
+    public function cpuName(): string
     {
-        $cpu = shell_exec('wmic cpu get loadpercentage');
+        $name = $this->query('cpu', 'Win32_Processor', 'Name');
 
-        return (int) str_replace('LoadPercentage', '', $cpu);
+        return $name !== '' ? $name : (string) getenv('PROCESSOR_IDENTIFIER');
+    }
+
+    public function cpuResources(): float
+    {
+        return $this->clampPercentage((float) $this->query('cpu', 'Win32_Processor', 'LoadPercentage'));
+    }
+
+    public function ramResources(): int
+    {
+        $free = (int) $this->query('OS', 'Win32_OperatingSystem', 'FreePhysicalMemory');
+
+        return max(0, $this->ramTotalResources() - $free);
+    }
+
+    public function ramTotalResources(): int
+    {
+        return (int) $this->query('OS', 'Win32_OperatingSystem', 'TotalVisibleMemorySize');
+    }
+
+    protected function run(
+        string $command,
+    ): string {
+        if (!function_exists('shell_exec')) {
+            return '';
+        }
+
+        return trim((string) @shell_exec($command . ' 2>NUL'));
     }
 
     /**
-     * Retrieve the ram usage.
-     *
-     * @return int
+     * Read one property and return its first value (kB for memory properties).
      */
-    public function ramResources()
-    {
-        $ram = shell_exec('wmic OS get FreePhysicalMemory /Value');
-        $ram = (int) str_replace('FreePhysicalMemory=', '', $ram);
+    protected function query(
+        string $wmicAlias,
+        string $cimClass,
+        string $property,
+    ): string {
+        $output = $this->run("wmic {$wmicAlias} get {$property} /Value");
 
-        return (int) $ram;
-    }
+        if (preg_match('/^' . $property . '=(.+)$/mi', $output, $matches)) {
+            return trim($matches[1]);
+        }
 
-    /**
-     * Retrieve the total of amount of ram available.
-     *
-     * @return int
-     */
-    public function ramTotalResources()
-    {
-        $ram = shell_exec('wmic OS get TotalVisibleMemorySize /Value');
-        $ram = (int) str_replace('TotalVisibleMemorySize=', '', $ram);
+        $output = $this->run(
+            "powershell -NoProfile -NonInteractive -Command \"(Get-CimInstance {$cimClass} | Select-Object -First 1).{$property}\"",
+        );
 
-        return (int) $ram;
-    }
-
-    /**
-     * Retrieve the used resources from the total resources as a percentage.
-     *
-     * @return int
-     */
-    public function ramUsedResourcesPercentage()
-    {
-        return 100 - ($this->ramResources() / $this->ramTotalResources() * 100);
+        return trim(strtok($output, "\r\n") ?: '');
     }
 }
