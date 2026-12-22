@@ -17,8 +17,9 @@ class LinuxSystemResources extends Driver
     {
         $cpuinfo = $this->readFile('/proc/cpuinfo');
 
+        // Case-sensitive: "Processor" (old ARM kernels) is the CPU name, "processor" is just the core number.
         foreach (['model name', 'Hardware', 'Processor', 'cpu model', 'uarch'] as $key) {
-            if (preg_match('/^' . preg_quote($key, '/') . '\s*:\s*(.+)$/mi', $cpuinfo, $matches)) {
+            if (preg_match('/^' . preg_quote($key, '/') . '\s*:\s*(.+)$/m', $cpuinfo, $matches)) {
                 return trim($matches[1]);
             }
         }

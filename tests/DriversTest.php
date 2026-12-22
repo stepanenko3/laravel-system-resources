@@ -61,6 +61,32 @@ class DriversTest extends TestCase
     }
 
     #[Test]
+    public function linux_cpu_name_is_not_the_core_number(): void
+    {
+        $driver = new class () extends LinuxSystemResources {
+            public string $cpuinfo = '';
+
+            protected function readFile(string $path): string
+            {
+                return $this->cpuinfo;
+            }
+
+            protected function run(string $command): string
+            {
+                return '';
+            }
+        };
+
+        // Modern ARM (e.g. Apple Silicon VMs, Graviton): only "processor : N" and no name lines.
+        $driver->cpuinfo = "processor\t: 0\nBogoMIPS\t: 48.00\nCPU implementer\t: 0x61\n\nprocessor\t: 1\n";
+        $this->assertSame(php_uname('m'), $driver->cpuName());
+
+        // Old 32-bit ARM kernels put the name in "Processor".
+        $driver->cpuinfo = "Processor\t: ARMv7 Processor rev 4 (v7l)\nprocessor\t: 0\n";
+        $this->assertSame('ARMv7 Processor rev 4 (v7l)', $driver->cpuName());
+    }
+
+    #[Test]
     public function linux_without_proc_returns_zeroes_instead_of_failing(): void
     {
         $driver = new class () extends LinuxSystemResources {

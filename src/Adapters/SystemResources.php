@@ -162,15 +162,14 @@ class SystemResources
     private function cacheResources(string $resource, int | float $usage): void
     {
         $path = "{$resource}_resources";
-        $cached_resources = Cache::get($path) ?: collect();
 
-        if ($cached_resources->count() === 12) {
-            $cached_resources->shift();
-        }
+        // Plain arrays only: Laravel 13 apps refuse to unserialize objects from the cache by default
+        // (cache.serializable_classes = false), and older versions of this package stored a Collection.
+        $cached = Cache::get($path);
+        $history = is_array($cached) ? array_values($cached) : [];
+        $history[] = $usage;
 
-        $cached_resources->push($usage);
-
-        Cache::forever($path, $cached_resources);
+        Cache::forever($path, array_slice($history, -12));
     }
 
     /**

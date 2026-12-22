@@ -33,6 +33,28 @@ class FacadeTest extends TestCase
         $this->assertCount(1, Cache::get('disk_resources'));
     }
 
+    #[Test]
+    public function the_history_is_a_plain_array_capped_at_twelve_values(): void
+    {
+        // A file cache really serializes; Laravel 13 apps also forbid unserializing objects.
+        config(['cache.default' => 'file', 'cache.serializable_classes' => false]);
+        Cache::forget('disk_resources');
+
+        // Left behind by older versions of this package.
+        Cache::forever('disk_resources', collect([1, 2]));
+
+        foreach (range(1, 14) as $i) {
+            SystemResources::disk();
+        }
+
+        $history = Cache::get('disk_resources');
+        $this->assertIsArray($history);
+        $this->assertCount(12, $history);
+        $this->assertSame(range(0, 11), array_keys($history));
+
+        Cache::forget('disk_resources');
+    }
+
     protected function getPackageProviders($app): array
     {
         return [SystemResourcesServiceProvider::class];
